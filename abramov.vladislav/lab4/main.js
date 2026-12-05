@@ -1,4 +1,4 @@
-import {Book, Library} from './model.js';
+import {Book, Library, createId} from './model.js';
 
 const STORAGE_KEY = 'libraryData';
 const ASYNC_DELAY = 500;
@@ -11,22 +11,30 @@ document.addEventListener('DOMContentLoaded', () => {
   setup();
 });
 
+function escapeHtml(value) {
+  return String(value)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+}
+
 function load() {
   const saved = localStorage.getItem(STORAGE_KEY);
-  if (saved) {
-    try {
-      const parsed = JSON.parse(saved);
-      libraries = parsed.libraries.map((lib) => {
-        const library = new Library(lib.name);
-        library.books = lib.books.map(
-          (b) => new Book(b.title, b.author, b.year, b.genre),
-        );
-        return library;
-      });
-    } catch {
-      libraries = getDefaults();
-    }
-  } else {
+  if (!saved) {
+    libraries = getDefaults();
+    return;
+  }
+  try {
+    const parsed = JSON.parse(saved);
+    libraries = parsed.libraries.map((lib) => {
+      const library = new Library(lib.name, lib.id ?? createId());
+      library.books = lib.books.map(
+        (b) => new Book(b.title, b.author, b.year, b.genre, b.id ?? createId()),
+      );
+      return library;
+    });
+  } catch {
     libraries = getDefaults();
   }
 }
@@ -50,8 +58,10 @@ function getDefaults() {
 function save() {
   const data = {
     libraries: libraries.map((lib) => ({
+      id: lib.id,
       name: lib.name,
       books: lib.books.map((b) => ({
+        id: b.id,
         title: b.title,
         author: b.author,
         year: b.year,
@@ -59,7 +69,11 @@ function save() {
       })),
     })),
   };
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  } catch (error) {
+    console.error('Не удалось сохранить состояние:', error);
+  }
 }
 
 function renderAll() {
@@ -77,19 +91,23 @@ function renderLibraries() {
     return;
   }
 
-  libraries.forEach((library, index) => {
+  libraries.forEach((library) => {
     const card = document.createElement('div');
     card.className = 'book-card';
     card.setAttribute('data-testid', 'entity-card');
+    card.dataset.libraryId = library.id;
 
     const booksHtml = library.books
       .map(
-        (book, bookIndex) => `
-        <div class="book-item">
+        (book) => `
+        <div class="book-item" data-book-id="${book.id}">
           <div>
-            <strong>${book.title}</strong> — ${book.author} (${book.year}, ${book.genre})
+            <strong>${escapeHtml(book.title)}</strong> — ${escapeHtml(book.author)}
+            (${book.year}, ${escapeHtml(book.genre)})
           </div>
-          <button class="delete-book-btn" data-library-index="${index}" data-book-index="${bookIndex}">
+          <button class="delete-book-btn"
+                  data-library-id="${library.id}"
+                  data-book-id="${book.id}">
             Удалить книгу
           </button>
         </div>
@@ -98,33 +116,17 @@ function renderLibraries() {
       .join('');
 
     card.innerHTML = `
-      <h4>${library.name}</h4>
+      <h4>${escapeHtml(library.name)}</h4>
       <p><strong>Книг:</strong> ${library.booksCount}</p>
       <div class="books-inside">
         ${booksHtml || '<p class="empty-state">Нет книг</p>'}
       </div>
-      <button class="delete-btn" data-testid="delete-entity" data-library-index="${index}">
+      <button class="delete-btn" data-testid="delete-entity" data-library-id="${library.id}">
         Удалить библиотеку
       </button>
     `;
+
     container.appendChild(card);
-
-    card.querySelector('.delete-btn').addEventListener('click', () => {
-      asyncOp(() => {
-        libraries.splice(index, 1);
-      });
-    });
-
-    card.querySelectorAll('.delete-book-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const libraryIndex = Number(btn.dataset.libraryIndex);
-        const bookIndex = Number(btn.dataset.bookIndex);
-        asyncOp(() => {
-          const title = libraries[libraryIndex].books[bookIndex].title;
-          libraries[libraryIndex].removeBook(title);
-        });
-      });
-    });
   });
 }
 
@@ -135,29 +137,53 @@ function updateLibrarySelect() {
 
   libraries.forEach((library) => {
     const option = document.createElement('option');
-    option.value = library.name;
+    option.value = library.id;
     option.textContent = library.name;
     select.appendChild(option);
   });
 
-  if (currentValue && libraries.some((lib) => lib.name === currentValue)) {
+  if (currentValue && libraries.some((lib) => lib.id === currentValue)) {
     select.value = currentValue;
   }
 }
 
 function setup() {
+  const container = document.querySelector('[data-testid="entity-list"]');
+  container.addEventListener('click', (event) => {
+    const bookBtn = event.target.closest('.delete-book-btn');
+    if (bookBtn) {
+      const {libraryId, bookId} = bookBtn.dataset;
+      asyncOp(() => {
+        const library = libraries.find((lib) => lib.id === libraryId);
+        if (!library) return;
+        library.removeBookById(bookId);
+      }).catch(console.error);
+      return;
+    }
+
+    const libraryBtn = event.target.closest('[data-testid="delete-entity"]');
+    if (libraryBtn) {
+      const {libraryId} = libraryBtn.dataset;
+      asyncOp(() => {
+        const index = libraries.findIndex((lib) => lib.id === libraryId);
+        if (index !== -1) {
+          libraries.splice(index, 1);
+        }
+      }).catch(console.error);
+    }
+  });
+
   const libraryForm = document.getElementById('library-form');
   libraryForm.addEventListener('submit', (e) => {
     e.preventDefault();
-    const formData = new FormData(e.target);
-    const name = formData.get('name');
-    if (!name.trim()) {
+    const name = new FormData(e.target).get('name').trim();
+    if (!name) {
       alert('Введите название библиотеки');
       return;
     }
     asyncOp(() => {
       libraries.push(new Library(name));
-    });
+    }).catch(console.error);
     e.target.reset();
   });
 
@@ -165,33 +191,37 @@ function setup() {
   bookForm.addEventListener('submit', (e) => {
     e.preventDefault();
     const formData = new FormData(e.target);
-    const libraryName = formData.get('librarySelect');
-    const library = libraries.find((lib) => lib.name === libraryName);
-    if (!library) {
+    const libraryId = formData.get('librarySelect');
+    const title = formData.get('title');
+    const author = formData.get('author');
+    const year = formData.get('year');
+    const genre = formData.get('genre');
+
+    if (!libraries.some((lib) => lib.id === libraryId)) {
       alert('Выберите библиотеку');
       return;
     }
+
     asyncOp(() => {
-      library.addBook(
-        new Book(
-          formData.get('title'),
-          formData.get('author'),
-          formData.get('year'),
-          formData.get('genre'),
-        ),
-      );
-    });
+      const library = libraries.find((lib) => lib.id === libraryId);
+      if (!library) return;
+      library.addBook(new Book(title, author, year, genre));
+    }).catch(console.error);
     e.target.reset();
   });
 }
 
 function asyncOp(operation) {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     setTimeout(() => {
-      operation();
-      save();
-      renderAll();
-      resolve();
+      try {
+        operation();
+        save();
+        renderAll();
+        resolve();
+      } catch (error) {
+        reject(error);
+      }
     }, ASYNC_DELAY);
   });
 }

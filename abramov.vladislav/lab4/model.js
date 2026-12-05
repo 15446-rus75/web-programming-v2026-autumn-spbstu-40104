@@ -1,5 +1,16 @@
+export function createId() {
+  if (
+    typeof crypto !== 'undefined' &&
+    typeof crypto.randomUUID === 'function'
+  ) {
+    return crypto.randomUUID();
+  }
+  return `id-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 export class Book {
-  constructor(title, author, year, genre) {
+  constructor(title, author, year, genre, id = createId()) {
+    this.id = id;
     this.title = title;
     this.author = author;
     this.year = Number(year);
@@ -8,7 +19,8 @@ export class Book {
 }
 
 export class Library {
-  constructor(name) {
+  constructor(name, id = createId()) {
+    this.id = id;
     this.name = name;
     this.books = [];
   }
@@ -22,6 +34,14 @@ export class Library {
     if (index !== -1) {
       this.books.splice(index, 1);
     }
+  }
+
+  removeBookById(id) {
+    const index = this.books.findIndex((b) => b.id === id);
+    if (index !== -1) {
+      this.books.splice(index, 1);
+    }
+    return index !== -1;
   }
 
   get booksCount() {
