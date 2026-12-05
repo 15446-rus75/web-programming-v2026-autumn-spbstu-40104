@@ -155,7 +155,9 @@ function setup() {
       const {libraryId, bookId} = bookBtn.dataset;
       asyncOp(() => {
         const library = libraries.find((lib) => lib.id === libraryId);
-        if (!library) return;
+        if (!library) {
+          return;
+        }
         library.removeBookById(bookId);
       }).catch(console.error);
       return;
@@ -204,7 +206,9 @@ function setup() {
 
     asyncOp(() => {
       const library = libraries.find((lib) => lib.id === libraryId);
-      if (!library) return;
+      if (!library) {
+        return;
+      }
       library.addBook(new Book(title, author, year, genre));
     }).catch(console.error);
     e.target.reset();
